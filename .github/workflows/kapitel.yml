@@ -25,6 +25,6 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
-          YT_KEY: ${{ secrets.YT_KEY }}
+          YT_KEY: ${{ secrets.YT_REFRESH_KEY || secrets.YT_KEY }}
           ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
           ZEITPLAN: ${{ github.event.schedule }}
