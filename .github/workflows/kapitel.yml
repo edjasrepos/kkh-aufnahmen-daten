@@ -1,0 +1,30 @@
+# Sucht bei neuen Livestreams nach Kapiteln. Das Programm liegt in kkh-aufnahmen-webapp/pruefer.
+name: Kapitel prüfen
+on:
+  push: # die App hat gespeichert, vielleicht einen neuen Link
+    branches: [main]
+    paths: [daten.txt]
+  schedule: # Weltzeit; das Programm nimmt den Termin, der 21 Uhr deutscher Zeit entspricht
+    - cron: '7 19 * * *'
+    - cron: '7 20 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: # schnelle und tägliche Prüfung dürfen nebeneinander laufen
+  group: ${{ github.event_name == 'push' && 'schnell' || 'taeglich' }}
+jobs:
+  pruefen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: edjasrepos/kkh-aufnahmen-webapp
+          persist-credentials: false
+      - run: node pruefer/pruefe.js ${{ github.event_name == 'push' && 'schnell' || 'taeglich' }}
+        env:
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          YT_KEY: ${{ secrets.YT_KEY }}
+          ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
+          ZEITPLAN: ${{ github.event.schedule }}
