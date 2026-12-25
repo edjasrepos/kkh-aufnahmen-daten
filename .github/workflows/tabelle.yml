@@ -1,0 +1,25 @@
+# Trägt eine verschlossene Tabelle mit Kapiteln ein. Das Programm liegt in kkh-aufnahmen-webapp/pruefer/tabelle.js.
+name: Tabelle eintragen
+on:
+  push:
+    branches: [main]
+    paths: [tabellen/eingang.txt, .github/workflows/tabelle.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: tabelle
+jobs:
+  eintragen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: edjasrepos/kkh-aufnahmen-webapp
+          persist-credentials: false
+      - run: node pruefer/tabelle.js
+        env:
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
