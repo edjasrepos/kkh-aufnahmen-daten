@@ -27,4 +27,5 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           YT_KEY: ${{ secrets.YT_REFRESH_KEY || secrets.YT_KEY }}
           ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
+          PUSH_SCHLUESSEL: ${{ secrets.PUSH_SCHLUESSEL }}
           ZEITPLAN: ${{ github.event.schedule }}
