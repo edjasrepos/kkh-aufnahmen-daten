@@ -1,0 +1,25 @@
+# Schickt die Testnachricht, die ein Creator in der App bestellt hat. Das Programm liegt in kkh-aufnahmen-webapp/pruefer/nachricht.js.
+name: Testnachricht senden
+on:
+  push:
+    branches: [main]
+    paths: [tabellen/probe.txt]
+permissions:
+  contents: write
+concurrency:
+  group: probe
+jobs:
+  senden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: edjasrepos/kkh-aufnahmen-webapp
+          persist-credentials: false
+      - run: node pruefer/nachricht.js probe
+        env:
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
+          PUSH_SCHLUESSEL: ${{ secrets.PUSH_SCHLUESSEL }}
