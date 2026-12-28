@@ -1,0 +1,44 @@
+name: Spracherkennung messen
+# Misst nur, wie schnell die Spracherkennung hier läuft. Das Protokoll ist öffentlich: nur Zahlen, nie Text, Kennungen oder Titel. Nichts wird gespeichert.
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: sprache-probe
+jobs:
+  messen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Programm und Sprachmodell
+        run: |
+          echo "Rechner: $(nproc) Kerne, $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2), $(free -g | awk '/Mem/{print $2}') GB"
+          mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w"
+          curl -sfL https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.0 | tar xz --strip 1
+          s=$SECONDS; cmake -B b -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF >/dev/null 2>&1; cmake --build b -j --target whisper-cli >/dev/null 2>&1; echo "Übersetzt in $((SECONDS-s)) s"
+          s=$SECONDS; curl -sfL -o gut.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin; echo "e050f7970618a659205450ad97eb95a18d69c9ee  gut.bin" | sha1sum -c --quiet && echo "Modell geladen in $((SECONDS-s)) s"
+          which ffmpeg >/dev/null || { sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1; }; ffmpeg -version | head -1 | cut -c1-24
+      - name: Messen
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_LESEN_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_LESEN }}
+          AWS_DEFAULT_REGION: auto
+          KONTO: ${{ secrets.R2_KONTO }}
+        run: |
+          cd "$RUNNER_TEMP/w"; export AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+          a() { aws s3api --endpoint-url "https://$KONTO.eu.r2.cloudflarestorage.com" "$@" 2>/dev/null; }
+          k=$(a list-objects-v2 --bucket kkh-aufnahmen --query 'sort_by(Contents,&LastModified)[-1].Key' --output text); [ -n "$k" ] && [ "$k" != None ] || { echo "Kein Ton gefunden"; exit 1; }
+          s=$SECONDS; a get-object --bucket kkh-aufnahmen --key "$k" ton.m4a >/dev/null || { echo "Ton lässt sich nicht holen"; exit 1; }; echo "Ton geholt in $((SECONDS-s)) s, $(($(stat -c %s ton.m4a)/1000000)) MB"
+          cat > m.py <<'P'
+          import json,subprocess,time,re,difflib
+          def lauf(n,ab,sek,extra):
+              t=time.time(); r=subprocess.run(['b/bin/whisper-cli','-m','gut.bin','-f',f's{n}.wav','-l','de','-t','4','-mc','0','-sns','-np','-oj','-of','aus',*extra],capture_output=True); d=time.time()-t
+              if r.returncode: print('Stelle',n,'gescheitert, Code',r.returncode); return d,[]
+              return d,re.findall(r'\w+',' '.join(x['text'] for x in json.load(open('aus.json'))['transcription']).lower())
+          ges={'gründlich':0,'schnell':0}; lang=0
+          for n,(ab,sek) in enumerate([(2400,60),(720,120),(1370,100),(6590,120)],1):
+              subprocess.run(['ffmpeg','-v','quiet','-y','-ss',str(ab),'-t',str(sek),'-i','ton.m4a','-af','dynaudnorm','-ar','16000','-ac','1',f's{n}.wav'],check=True); lang+=sek
+              a,w=lauf(n,ab,sek,[]); b,v=lauf(n,ab,sek,['-bs','1','-bo','1']); ges['gründlich']+=a; ges['schnell']+=b
+              print(f'Stelle {n}: {sek} s Ton | gründlich {a:.0f} s, {len(w)} Wörter | schnell {b:.0f} s, {len(v)} Wörter | gleich {100*difflib.SequenceMatcher(None,w,v,False).ratio():.0f} %',flush=True)
+          for k,x in ges.items(): print(f'{k}: {lang/x:.2f}-mal so schnell wie die Aufnahme, 26 Minuten Ton brauchen {26*x/lang:.0f} min')
+          P
+          python3 m.py 2>/dev/null || echo "Messung abgebrochen"
