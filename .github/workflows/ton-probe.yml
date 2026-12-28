@@ -16,6 +16,8 @@ jobs:
           R2_KONTO: ${{ secrets.R2_KONTO }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_SCHLUESSEL_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SCHLUESSEL }}
+          LESEN_ID: ${{ secrets.R2_LESEN_ID }}
+          LESEN: ${{ secrets.R2_LESEN }}
           AWS_DEFAULT_REGION: auto
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
@@ -37,4 +39,14 @@ jobs:
             loeschen() { s3 delete-object --bucket "$eimer" --key "$name" >/dev/null; }
             if schritt Schreiben schreiben; then schritt Lesen lesen; schritt Auflisten auflisten; schritt Löschen loeschen; fi
           done
+          # Leseschlüssel der App: darf kkh-aufnahmen lesen, sonst nichts
+          form R2_LESEN_ID "$LESEN_ID" 32; form R2_LESEN "$LESEN" 64
+          app() { AWS_ACCESS_KEY_ID="$LESEN_ID" AWS_SECRET_ACCESS_KEY="$LESEN" s3 "$@"; }
+          if [ -n "$LESEN_ID" ] && [ -n "$LESEN" ]; then
+            for eimer in kkh-aufnahmen kkh-eingang; do s3 put-object --bucket $eimer --key "$name" --body probe.txt >/dev/null || schlecht=1; done
+            if app get-object --bucket kkh-aufnahmen --key "$name" zurueck.txt >/dev/null && cmp -s probe.txt zurueck.txt; then echo "App: Lesen geht"; else echo "App: Lesen geht NICHT ($(grund))"; schlecht=1; fi
+            if app put-object --bucket kkh-aufnahmen --key "$name" --body probe.txt >/dev/null; then echo "App: darf schreiben, das soll sie NICHT"; schlecht=1; else echo "App: Schreiben gesperrt, richtig so"; fi
+            if app get-object --bucket kkh-eingang --key "$name" zurueck.txt >/dev/null; then echo "App: darf den Eingang lesen, das soll sie NICHT"; schlecht=1; else echo "App: Eingang gesperrt, richtig so"; fi
+            for eimer in kkh-aufnahmen kkh-eingang; do s3 delete-object --bucket $eimer --key "$name" >/dev/null || schlecht=1; done
+          fi
           if [ $schlecht = 0 ]; then echo "ALLES IN ORDNUNG"; else echo "ES GIBT PROBLEME, siehe oben"; exit 1; fi
