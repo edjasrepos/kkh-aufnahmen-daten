@@ -24,3 +24,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
           PUSH_SCHLUESSEL: ${{ secrets.PUSH_SCHLUESSEL }}
+          # Tonspeicher: Schreiben für die Freigabe, Lesen für die App
+          R2_KONTO: ${{ secrets.R2_KONTO }}
+          R2_SCHLUESSEL_ID: ${{ secrets.R2_SCHLUESSEL_ID }}
+          R2_SCHLUESSEL: ${{ secrets.R2_SCHLUESSEL }}
+          R2_LESEN_ID: ${{ secrets.R2_LESEN_ID }}
+          R2_LESEN: ${{ secrets.R2_LESEN }}
