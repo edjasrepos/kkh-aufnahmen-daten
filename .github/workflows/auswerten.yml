@@ -53,7 +53,18 @@ jobs:
     timeout-minutes: 60
     steps:
       - *holen
-      - run: which ffmpeg >/dev/null || { sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1; }
+      - &ffmpeg # hing am 29.12.2026 fast eine Stunde: höchstens 5 Minuten je Versuch, Geladenes bleibt für den nächsten liegen
+        name: ffmpeg
+        timeout-minutes: 20
+        run: |
+          for n in 1 2 3; do
+            which ffmpeg >/dev/null && break
+            echo "Versuch $n"
+            sudo timeout -k 10 30 dpkg --configure -a >/dev/null 2>&1 || true
+            sudo timeout -k 10 60 apt-get -qq -o Acquire::http::Timeout=20 -o Acquire::Retries=2 update >/dev/null 2>&1 || true
+            sudo timeout -k 10 200 apt-get -y -qq -o Acquire::http::Timeout=20 -o Acquire::Retries=2 -o DPkg::Lock::Timeout=30 install ffmpeg >/dev/null 2>&1 || true
+          done
+          which ffmpeg >/dev/null || { echo "::error::ffmpeg ließ sich nicht installieren."; exit 1; }
       - run: node pruefer/offline.js messen
         env: &geheim
           KKH_OFFLINE: ${{ runner.temp }}/haus
@@ -74,14 +85,15 @@ jobs:
         teil: [0, 1, 2]
     steps:
       - *holen
+      - *ffmpeg
       - &sprache
         name: Programm und Sprachmodell
+        timeout-minutes: 30
         run: |
           mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w"
-          curl -sfL --retry 4 https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.0 | tar xz --strip 1
+          curl -sfL --retry 4 --retry-all-errors --connect-timeout 20 -m 120 -o w.tgz https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.0; tar xzf w.tgz --strip 1
           cmake -B b -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF >/dev/null 2>&1; cmake --build b -j --target whisper-cli >/dev/null 2>&1; test -x b/bin/whisper-cli
-          curl -sfL --retry 4 -o gut.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin; echo "e050f7970618a659205450ad97eb95a18d69c9ee  gut.bin" | sha1sum -c --quiet
-          which ffmpeg >/dev/null || { sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1; }
+          curl -sfL --retry 4 --retry-all-errors --connect-timeout 20 -m 300 -o gut.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin; echo "e050f7970618a659205450ad97eb95a18d69c9ee  gut.bin" | sha1sum -c --quiet
       - run: WHISPER="$RUNNER_TEMP/w/b/bin/whisper-cli" WHISPER_MODELL="$RUNNER_TEMP/w/gut.bin" node pruefer/offline.js hoeren ${{ matrix.teil }}
         env: *geheim
   sammeln:
@@ -127,6 +139,7 @@ jobs:
       AUFTRAG: ${{ inputs.auftrag || needs.nachsehen.outputs.auftrag }}
     steps:
       - *holen
+      - *ffmpeg
       - *sprache
       - run: WHISPER="$RUNNER_TEMP/w/b/bin/whisper-cli" WHISPER_MODELL="$RUNNER_TEMP/w/gut.bin" node pruefer/kapitel.js warten
         env: *geheim
