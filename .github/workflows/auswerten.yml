@@ -1,29 +1,54 @@
 name: Gottesdienst auswerten
-# Wertet ein Video aus dem Eingang bei Cloudflare aus (pruefer/offline.js): Pegel, Folien und Text an den Übergängen. Auftrag und Ergebnis sind verschlossen.
+# Der automatische Weg für Videos aus dem Eingang bei Cloudflare: nachsehen, auswerten (Pegel, Folien, Text an den Übergängen), Claude fragen, eintragen, Video löschen.
+# Programme: pruefer/kapitel.js und pruefer/offline.js in kkh-aufnahmen-webapp. Auftrag und Ergebnis sind verschlossen.
 # Das Protokoll ist öffentlich: nur Zahlen, nie Text, Kennungen, Titel oder Zeiten. Nichts wird als GitHub-Artefakt abgelegt.
 on:
+  push: # der Laptop hat ein Video hochgeladen
+    branches: [main]
+    paths: [tabellen/anstoss.txt]
   workflow_dispatch:
     inputs:
-      auftrag:
-        description: Verschlossener Auftrag
-        required: true
       schritt:
-        description: auswerten oder aufraeumen
-        default: auswerten
+        description: nachsehen, auswerten, kapitel oder aufraeumen
+        default: nachsehen
+      auftrag:
+        description: Verschlossener Auftrag (nur bei auswerten, kapitel und aufraeumen)
+        default: ''
 permissions:
   contents: read
 concurrency: auswerten
 env:
-  STAND: main
+  STAND: claude/relaxed-mccarthy-ofn4z2 # Probelauf, danach main
   AUFTRAG: ${{ inputs.auftrag }}
 jobs:
+  nachsehen:
+    if: github.event_name != 'workflow_dispatch' || inputs.schritt == 'nachsehen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      schritt: ${{ steps.n.outputs.schritt }}
+      auftrag: ${{ steps.n.outputs.auftrag }}
+    steps:
+      - &holen
+        uses: actions/checkout@v4
+        with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: '${{ env.STAND }}', persist-credentials: false }
+      - id: n
+        run: node pruefer/kapitel.js nachsehen
+        env:
+          EREIGNIS: ${{ github.event_name }}
+          ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
+          R2_KONTO: ${{ secrets.R2_KONTO }}
+          R2_SCHLUESSEL_ID: ${{ secrets.R2_SCHLUESSEL_ID }}
+          R2_SCHLUESSEL: ${{ secrets.R2_SCHLUESSEL }}
   messen:
-    if: inputs.schritt == 'auswerten'
+    needs: nachsehen
+    if: ${{ !cancelled() && (inputs.schritt == 'auswerten' || needs.nachsehen.outputs.schritt == 'auswerten') }}
+    env:
+      AUFTRAG: ${{ inputs.auftrag || needs.nachsehen.outputs.auftrag }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-        with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: '${{ env.STAND }}', persist-credentials: false }
+      - *holen
       - run: which ffmpeg >/dev/null || { sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1; }
       - run: node pruefer/offline.js messen
         env: &geheim
@@ -33,7 +58,10 @@ jobs:
           R2_SCHLUESSEL_ID: ${{ secrets.R2_SCHLUESSEL_ID }}
           R2_SCHLUESSEL: ${{ secrets.R2_SCHLUESSEL }}
   hoeren:
-    needs: messen
+    needs: [nachsehen, messen]
+    if: ${{ !cancelled() && needs.messen.result == 'success' }}
+    env:
+      AUFTRAG: ${{ inputs.auftrag || needs.nachsehen.outputs.auftrag }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -41,9 +69,9 @@ jobs:
       matrix:
         teil: [0, 1, 2]
     steps:
-      - uses: actions/checkout@v4
-        with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: '${{ env.STAND }}', persist-credentials: false }
-      - name: Programm und Sprachmodell
+      - *holen
+      - &sprache
+        name: Programm und Sprachmodell
         run: |
           mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w"
           curl -sfL --retry 4 https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.0 | tar xz --strip 1
@@ -53,20 +81,58 @@ jobs:
       - run: WHISPER="$RUNNER_TEMP/w/b/bin/whisper-cli" WHISPER_MODELL="$RUNNER_TEMP/w/gut.bin" node pruefer/offline.js hoeren ${{ matrix.teil }}
         env: *geheim
   sammeln:
-    needs: hoeren
+    needs: [nachsehen, hoeren]
+    if: ${{ !cancelled() && needs.hoeren.result == 'success' }}
+    env:
+      AUFTRAG: ${{ inputs.auftrag || needs.nachsehen.outputs.auftrag }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-        with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: '${{ env.STAND }}', persist-credentials: false }
+      - *holen
       - run: node pruefer/offline.js sammeln
         env: *geheim
+  kapitel:
+    needs: [nachsehen, sammeln]
+    # nach „auswerten“ von Hand nicht: dann holt jemand das Ergebnis selbst ab
+    if: ${{ !cancelled() && (inputs.schritt == 'kapitel' || needs.nachsehen.outputs.schritt == 'kapitel' || needs.nachsehen.outputs.schritt == 'auswerten' && needs.sammeln.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    env:
+      AUFTRAG: ${{ inputs.auftrag || needs.nachsehen.outputs.auftrag }}
+    steps:
+      - *holen
+      - run: node pruefer/kapitel.js fragen
+        env:
+          KKH_OFFLINE: ${{ runner.temp }}/haus
+          ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
+          R2_KONTO: ${{ secrets.R2_KONTO }}
+          R2_SCHLUESSEL_ID: ${{ secrets.R2_SCHLUESSEL_ID }}
+          R2_SCHLUESSEL: ${{ secrets.R2_SCHLUESSEL }}
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CLAUDE_AUFGABE: https://api.anthropic.com/v1/claude_code/routines/trig_018KNmtr5DjiiaNQnEHFCqqM/fire
+          CLAUDE_SCHLUESSEL: ${{ secrets.CLAUDE_SCHLUESSEL }}
+      - *sprache
+      - run: WHISPER="$RUNNER_TEMP/w/b/bin/whisper-cli" WHISPER_MODELL="$RUNNER_TEMP/w/gut.bin" node pruefer/kapitel.js warten
+        env: *geheim
+      - run: node pruefer/kapitel.js eintragen
+        env:
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
+          PUSH_SCHLUESSEL: ${{ secrets.PUSH_SCHLUESSEL }}
+          R2_KONTO: ${{ secrets.R2_KONTO }}
+          R2_SCHLUESSEL_ID: ${{ secrets.R2_SCHLUESSEL_ID }}
+          R2_SCHLUESSEL: ${{ secrets.R2_SCHLUESSEL }}
+          R2_LESEN_ID: ${{ secrets.R2_LESEN_ID }}
+          R2_LESEN: ${{ secrets.R2_LESEN }}
   aufraeumen:
     if: inputs.schritt == 'aufraeumen'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-        with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: '${{ env.STAND }}', persist-credentials: false }
+      - *holen
       - run: node pruefer/offline.js aufraeumen
         env: *geheim
