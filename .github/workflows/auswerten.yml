@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       schritt:
-        description: nachsehen, auswerten, kapitel oder aufraeumen
+        description: nachsehen, auswerten, kapitel, aufraeumen oder probe (nur den Schlüssel für Claude prüfen)
         default: nachsehen
       auftrag:
         description: Verschlossener Auftrag (nur bei auswerten, kapitel und aufraeumen)
@@ -145,3 +145,13 @@ jobs:
       - *holen
       - run: node pruefer/offline.js aufraeumen
         env: *geheim
+  probe:
+    if: inputs.schritt == 'probe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *holen
+      - run: node pruefer/kapitel.js probe
+        env:
+          CLAUDE_AUFGABE: https://api.anthropic.com/v1/claude_code/routines/trig_018KNmtr5DjiiaNQnEHFCqqM/fire
+          CLAUDE_SCHLUESSEL: ${{ secrets.CLAUDE_SCHLUESSEL }}
