@@ -20,7 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: claude/keen-einstein-bas8oz, persist-credentials: false }
-      - run: sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq ffmpeg tesseract-ocr tesseract-ocr-deu tesseract-ocr-rus >/dev/null 2>&1
+      - uses: edjasrepos/kkh-aufnahmen-daten/.github/actions/werkzeug@main
+        timeout-minutes: 25
+        with: { folien: ja }
       - run: node pruefer/schnell.js test "$ANZAHL"
         env:
           ANZAHL: ${{ inputs.anzahl }}
