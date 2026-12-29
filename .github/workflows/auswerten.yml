@@ -91,14 +91,12 @@ jobs:
       - *holen
       - run: node pruefer/offline.js sammeln
         env: *geheim
-  kapitel:
+  fragen:
     needs: [nachsehen, sammeln]
     # nach „auswerten“ von Hand nicht: dann holt jemand das Ergebnis selbst ab
     if: ${{ !cancelled() && (inputs.schritt == 'kapitel' || needs.nachsehen.outputs.schritt == 'kapitel' || needs.nachsehen.outputs.schritt == 'auswerten' && needs.sammeln.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
-    permissions:
-      contents: write
+    timeout-minutes: 15
     env:
       AUFTRAG: ${{ inputs.auftrag || needs.nachsehen.outputs.auftrag }}
     steps:
@@ -114,6 +112,17 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           CLAUDE_AUFGABE: https://api.anthropic.com/v1/claude_code/routines/trig_018KNmtr5DjiiaNQnEHFCqqM/fire
           CLAUDE_SCHLUESSEL: ${{ secrets.CLAUDE_SCHLUESSEL }}
+  kapitel:
+    needs: [nachsehen, fragen]
+    if: ${{ !cancelled() && needs.fragen.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    env:
+      AUFTRAG: ${{ inputs.auftrag || needs.nachsehen.outputs.auftrag }}
+    steps:
+      - *holen
       - *sprache
       - run: WHISPER="$RUNNER_TEMP/w/b/bin/whisper-cli" WHISPER_MODELL="$RUNNER_TEMP/w/gut.bin" node pruefer/kapitel.js warten
         env: *geheim
