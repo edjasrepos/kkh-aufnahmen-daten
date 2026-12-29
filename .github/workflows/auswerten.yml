@@ -14,7 +14,7 @@ permissions:
   contents: read
 concurrency: auswerten
 env:
-  STAND: claude/relaxed-mccarthy-ofn4z2 # bis zur Veröffentlichung, danach main
+  STAND: main
   AUFTRAG: ${{ inputs.auftrag }}
 jobs:
   messen:
