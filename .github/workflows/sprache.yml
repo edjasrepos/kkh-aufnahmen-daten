@@ -44,8 +44,8 @@ jobs:
           const ruf = (p, a) => { const r = spawnSync(p, a, { env: { PATH: e.PATH }, stdio: 'ignore' }); if (r.status) throw new Error('programm'); };
           let wo = 'Auftrag';
           (async () => {
-            const { id, stellen, offenAn } = U.oeffne(e.AUFTRAG, e.ZUGANGSCODE);
-            if (!K.ID.test(id) || !Array.isArray(stellen) || !stellen.length || stellen.length > 80 || stellen.some(s => s.length !== 2 || !s.every(Number.isFinite) || s[0] < 0 || s[1] <= s[0] || s[1] - s[0] > 300)) throw new Error('auftrag');
+            const { id, stellen, offenAn, sprache = 'de' } = U.oeffne(e.AUFTRAG, e.ZUGANGSCODE);
+            if (!['de', 'ru'].includes(sprache) || !K.ID.test(id) || !Array.isArray(stellen) || !stellen.length || stellen.length > 80 || stellen.some(s => s.length !== 2 || !s.every(Number.isFinite) || s[0] < 0 || s[1] <= s[0] || s[1] - s[0] > 300)) throw new Error('auftrag');
             const g = Array.from({ length: TEILE }, () => ({ sek: 0, l: [] })); // gleich lange Teile
             for (const s of [...stellen].sort((a, b) => b[1] - b[0] - a[1] + a[0])) { const t = g.reduce((a, b) => b.sek < a.sek ? b : a); t.l.push(s); t.sek += s[1] - s[0]; }
             const mein = g[+e.TEIL].l.sort((a, b) => a[0] - b[0]), aus = [], start = Date.now();
@@ -54,7 +54,7 @@ jobs:
             wo = 'Erkennung';
             for (const [n, [a, b]] of mein.entries()) {
               ruf('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-ss', '' + a, '-t', '' + (b - a), '-i', 'ton.m4a', '-af', 'dynaudnorm', '-ar', '16000', '-ac', '1', 's.wav']);
-              ruf('b/bin/whisper-cli', ['-m', 'gut.bin', '-f', 's.wav', '-l', 'de', '-t', '4', '-mc', '0', '-sns', '-np', '-oj', '-of', 's']);
+              ruf('b/bin/whisper-cli', ['-m', 'gut.bin', '-f', 's.wav', '-l', sprache, '-t', '4', '-mc', '0', '-sns', '-np', '-oj', '-of', 's']);
               const l = []; for (const s of JSON.parse(fs.readFileSync('s.json', 'utf8')).transcription) { const t = s.text.trim(), v = l[l.length - 1]; if (!t) continue; const von = Math.round(a + s.offsets.from / 1000), bis = Math.round(Math.min(b, a + s.offsets.to / 1000)); if (v && v[2] === t) { v[1] = bis; v[3] = (v[3] || 1) + 1; } else l.push([von, bis, t]); }
               aus.push({ von: a, bis: b, text: l }); console.log('Stelle ' + (n + 1) + ' von ' + mein.length + ' fertig');
             }
