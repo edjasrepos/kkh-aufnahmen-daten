@@ -5,6 +5,10 @@ on:
   schedule:
     - cron: '23 3 * * 1,3,6'
   workflow_dispatch:
+    inputs:
+      vergleich:
+        description: ja = zusätzlich mit einer nur für diesen Prozessor gebauten Fassung um die Wette
+        default: nein
 permissions:
   contents: read
 concurrency: werkzeug
@@ -31,3 +35,12 @@ jobs:
             F=$(fc-list : file | grep -i 'DejaVuSans\.ttf' | head -1 | cut -d: -f1); ffmpeg -v error -f lavfi -i "color=white:s=900x200:d=1" -vf "drawtext=fontfile=$F:text='Lieder zur Predigt':fontsize=60:x=40:y=60" -frames:v 1 f.png
             tesseract f.png - -l deu+rus --psm 11 2>/dev/null | grep -q Predigt; echo "Texterkennung in Ordnung"
           fi
+      - name: Vergleich
+        if: inputs.vergleich == 'ja' && matrix.folien == 'nein'
+        timeout-minutes: 25
+        run: |
+          mkdir -p "$RUNNER_TEMP/v"; cd "$RUNNER_TEMP/v"; curl -sfL --retry 4 -m 120 -o w.tgz https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.0; tar xzf w.tgz --strip 1
+          cmake -B b -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF >/dev/null 2>&1; cmake --build b -j 4 --target whisper-cli >/dev/null 2>&1
+          for n in 1 2; do for w in "$WHISPER" b/bin/whisper-cli; do
+            "$w" -m "$WHISPER_MODELL" -f ../jfk.wav -l en -nt -t 4 >t.txt 2>w.log; echo "$(basename "$(dirname "$w")"): $(grep -E 'total time|encode time' w.log | tr -s ' ' | cut -d= -f2 | tr '\n' ' ') $(md5sum <t.txt | cut -c1-8)"; grep system_info w.log
+          done; done
