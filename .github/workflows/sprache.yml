@@ -1,0 +1,64 @@
+name: Sprache erkennen
+# Erkennt nur die genannten Stellen eines Gottesdienstes. Auftrag und Ergebnis sind verschlossen (pruefer/umschlag.js).
+# Das Protokoll ist öffentlich: nur Zahlen und der verschlossene Text, nie Text, Kennungen, Titel oder Zeiten im Klartext.
+on:
+  workflow_dispatch:
+    inputs:
+      auftrag:
+        description: Verschlossener Auftrag
+        required: true
+permissions:
+  contents: read
+concurrency: sprache
+jobs:
+  erkennen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        teil: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: edjasrepos/kkh-aufnahmen-webapp
+          persist-credentials: false
+      - name: Programm und Sprachmodell
+        run: |
+          mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w"
+          curl -sfL https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.0 | tar xz --strip 1
+          cmake -B b -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF >/dev/null 2>&1; cmake --build b -j --target whisper-cli >/dev/null 2>&1; test -x b/bin/whisper-cli
+          curl -sfL -o gut.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin; echo "e050f7970618a659205450ad97eb95a18d69c9ee  gut.bin" | sha1sum -c --quiet
+          which ffmpeg >/dev/null || { sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1; }
+      - name: Erkennen
+        env:
+          AUFTRAG: ${{ inputs.auftrag }}
+          TEIL: ${{ matrix.teil }}
+          ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
+          R2_KONTO: ${{ secrets.R2_KONTO }}
+          R2_LESEN_ID: ${{ secrets.R2_LESEN_ID }}
+          R2_LESEN: ${{ secrets.R2_LESEN }}
+        run: |
+          cat > "$RUNNER_TEMP/w/e.js" <<'J'
+          const fs = require('fs'), { spawnSync } = require('child_process'), W = process.env.GITHUB_WORKSPACE, K = require(W + '/kern.js'), U = require(W + '/pruefer/umschlag.js'), e = process.env, TEILE = 3;
+          const ruf = (p, a) => { const r = spawnSync(p, a, { env: { PATH: e.PATH }, stdio: 'ignore' }); if (r.status) throw new Error('programm'); };
+          let wo = 'Auftrag';
+          (async () => {
+            const { id, stellen, offenAn } = U.oeffne(e.AUFTRAG, e.ZUGANGSCODE);
+            if (!K.ID.test(id) || !Array.isArray(stellen) || !stellen.length || stellen.length > 80 || stellen.some(s => s.length !== 2 || !s.every(Number.isFinite) || s[0] < 0 || s[1] <= s[0] || s[1] - s[0] > 300)) throw new Error('auftrag');
+            const g = Array.from({ length: TEILE }, () => ({ sek: 0, l: [] })); // gleich lange Teile
+            for (const s of [...stellen].sort((a, b) => b[1] - b[0] - a[1] + a[0])) { const t = g.reduce((a, b) => b.sek < a.sek ? b : a); t.l.push(s); t.sek += s[1] - s[0]; }
+            const mein = g[+e.TEIL].l.sort((a, b) => a[0] - b[0]), aus = [], start = Date.now();
+            wo = 'Ton'; const r = await fetch(await K.signiere({ host: e.R2_KONTO + '.eu.r2.cloudflarestorage.com', id: e.R2_LESEN_ID, geheim: e.R2_LESEN }, K.tonDatei(id), { methode: 'GET', kopf: {}, sek: 600 })); if (!r.ok) throw new Error('ton');
+            fs.writeFileSync('ton.m4a', Buffer.from(await r.arrayBuffer()));
+            wo = 'Erkennung';
+            for (const [n, [a, b]] of mein.entries()) {
+              ruf('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-ss', '' + a, '-t', '' + (b - a), '-i', 'ton.m4a', '-af', 'dynaudnorm', '-ar', '16000', '-ac', '1', 's.wav']);
+              ruf('b/bin/whisper-cli', ['-m', 'gut.bin', '-f', 's.wav', '-l', 'de', '-t', '4', '-mc', '0', '-sns', '-np', '-oj', '-of', 's']);
+              const l = []; for (const s of JSON.parse(fs.readFileSync('s.json', 'utf8')).transcription) { const t = s.text.trim(), v = l[l.length - 1]; if (!t) continue; const von = Math.round(a + s.offsets.from / 1000), bis = Math.round(Math.min(b, a + s.offsets.to / 1000)); if (v && v[2] === t) { v[1] = bis; v[3] = (v[3] || 1) + 1; } else l.push([von, bis, t]); }
+              aus.push({ von: a, bis: b, text: l }); console.log('Stelle ' + (n + 1) + ' von ' + mein.length + ' fertig');
+            }
+            console.log('Dauer ' + Math.round((Date.now() - start) / 6000) / 10 + ' min für ' + g[+e.TEIL].sek + ' s Ton'); console.log('VERSCHLOSSEN ' + U.verschliesse(aus, offenAn));
+          })().catch(() => { console.log('Gescheitert bei: ' + wo); process.exit(1); });
+          J
+          cd "$RUNNER_TEMP/w" && node e.js
