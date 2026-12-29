@@ -1,0 +1,72 @@
+name: Gottesdienst auswerten
+# Wertet ein Video aus dem Eingang bei Cloudflare aus (pruefer/offline.js): Pegel, Folien und Text an den Übergängen. Auftrag und Ergebnis sind verschlossen.
+# Das Protokoll ist öffentlich: nur Zahlen, nie Text, Kennungen, Titel oder Zeiten. Nichts wird als GitHub-Artefakt abgelegt.
+on:
+  workflow_dispatch:
+    inputs:
+      auftrag:
+        description: Verschlossener Auftrag
+        required: true
+      schritt:
+        description: auswerten oder aufraeumen
+        default: auswerten
+permissions:
+  contents: read
+concurrency: auswerten
+env:
+  STAND: claude/relaxed-mccarthy-ofn4z2 # bis zur Veröffentlichung, danach main
+  AUFTRAG: ${{ inputs.auftrag }}
+jobs:
+  messen:
+    if: inputs.schritt == 'auswerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: '${{ env.STAND }}', persist-credentials: false }
+      - run: which ffmpeg >/dev/null || { sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1; }
+      - run: node pruefer/offline.js messen
+        env: &geheim
+          KKH_OFFLINE: ${{ runner.temp }}/haus
+          ZUGANGSCODE: ${{ secrets.ZUGANGSCODE }}
+          R2_KONTO: ${{ secrets.R2_KONTO }}
+          R2_SCHLUESSEL_ID: ${{ secrets.R2_SCHLUESSEL_ID }}
+          R2_SCHLUESSEL: ${{ secrets.R2_SCHLUESSEL }}
+  hoeren:
+    needs: messen
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        teil: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: '${{ env.STAND }}', persist-credentials: false }
+      - name: Programm und Sprachmodell
+        run: |
+          mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w"
+          curl -sfL --retry 4 https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.0 | tar xz --strip 1
+          cmake -B b -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF >/dev/null 2>&1; cmake --build b -j --target whisper-cli >/dev/null 2>&1; test -x b/bin/whisper-cli
+          curl -sfL --retry 4 -o gut.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin; echo "e050f7970618a659205450ad97eb95a18d69c9ee  gut.bin" | sha1sum -c --quiet
+          which ffmpeg >/dev/null || { sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1; }
+      - run: WHISPER="$RUNNER_TEMP/w/b/bin/whisper-cli" WHISPER_MODELL="$RUNNER_TEMP/w/gut.bin" node pruefer/offline.js hoeren ${{ matrix.teil }}
+        env: *geheim
+  sammeln:
+    needs: hoeren
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: '${{ env.STAND }}', persist-credentials: false }
+      - run: node pruefer/offline.js sammeln
+        env: *geheim
+  aufraeumen:
+    if: inputs.schritt == 'aufraeumen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: edjasrepos/kkh-aufnahmen-webapp, ref: '${{ env.STAND }}', persist-credentials: false }
+      - run: node pruefer/offline.js aufraeumen
+        env: *geheim
