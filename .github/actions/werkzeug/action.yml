@@ -1,0 +1,90 @@
+name: Werkzeug
+# Holt ffmpeg, auf Wunsch die Texterkennung für Folien (Tesseract, Deutsch und Russisch) und die Spracherkennung (Whisper mit Modell).
+# Alles liegt im Zwischenspeicher von GitHub. Fehlt es dort (nach 7 Tagen ohne Benutzung), wird es neu geholt und wieder abgelegt.
+# Neue Fassung erzwingen: die Zahl am Ende der drei Schlüssel „key“ erhöhen. Im Ablauf immer mit timeout-minutes: 25 benutzen.
+# Setzt WHISPER und WHISPER_MODELL für die folgenden Schritte. Nichts hiervon ist geheim.
+inputs:
+  folien:
+    description: ja = auch Tesseract
+    default: nein
+  sprache:
+    description: ja = auch Whisper mit Modell
+    default: nein
+runs:
+  using: composite
+  steps:
+    - id: ort
+      shell: bash
+      run: |
+        O="$HOME/kkh-werkzeug"; mkdir -p "$O/pakete" "$O/programm" "$O/modell"; echo "SEGMENT_DOWNLOAD_TIMEOUT_MINS=3" >> "$GITHUB_ENV"
+        P="ffmpeg"; [ "$FOLIEN" != ja ] || P="$P tesseract-ocr tesseract-ocr-deu tesseract-ocr-rus"
+        echo "pakete=$P" >> "$GITHUB_OUTPUT"; echo "art=$ImageOS-$(uname -m)" >> "$GITHUB_OUTPUT"
+      env:
+        FOLIEN: ${{ inputs.folien }}
+
+    # ---------- ffmpeg und Tesseract: die Pakete liegen fertig bereit, installiert wird ohne Netz ----------
+    - id: pakete
+      uses: actions/cache/restore@v4
+      continue-on-error: true
+      with: { path: ~/kkh-werkzeug/pakete, key: 'pakete-${{ steps.ort.outputs.art }}-folien-${{ inputs.folien }}-1' }
+    - id: installieren
+      shell: bash
+      run: |
+        D="$HOME/kkh-werkzeug/pakete"; da() { which ffmpeg >/dev/null || return 1; [ "$FOLIEN" != ja ] || { S=$(tesseract --list-langs 2>/dev/null) && grep -qx deu <<<"$S" && grep -qx rus <<<"$S"; }; }
+        if ! da && ls "$D"/*.deb >/dev/null 2>&1; then sudo timeout -k 10 120 dpkg -i -G "$D"/*.deb >/dev/null 2>&1 || true; da && echo "Pakete: aus dem Zwischenspeicher"; fi || true
+        for n in 1 2 3; do
+          da && break
+          echo "Pakete: laden, Versuch $n"; echo "neu=ja" >> "$GITHUB_OUTPUT"
+          sudo timeout -k 10 30 dpkg --configure -a >/dev/null 2>&1 || true
+          N="-o Acquire::http::Timeout=20 -o Acquire::Retries=2 -o DPkg::Lock::Timeout=30"
+          sudo timeout -k 10 60 apt-get -qq $N update >/dev/null 2>&1 || true
+          sudo mkdir -p "$D/partial"; sudo timeout -k 10 200 apt-get -y -qq $N -o APT::Keep-Downloaded-Packages=true -o Dir::Cache::archives="$D" -f install $PAKETE >/dev/null 2>&1 || true
+        done
+        sudo rm -rf "$D/partial" "$D/lock"; sudo chown -R "$(id -u)" "$D"
+        da || { echo "::error::ffmpeg oder Tesseract ließ sich nicht installieren."; exit 1; }
+      env:
+        FOLIEN: ${{ inputs.folien }}
+        PAKETE: ${{ steps.ort.outputs.pakete }}
+    - if: steps.installieren.outputs.neu == 'ja' && steps.pakete.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with: { path: ~/kkh-werkzeug/pakete, key: 'pakete-${{ steps.ort.outputs.art }}-folien-${{ inputs.folien }}-1' }
+
+    # ---------- Spracherkennung: gebaut für alle Prozessoren, denn der nächste Rechner kann einen anderen haben ----------
+    - id: programm
+      if: inputs.sprache == 'ja'
+      uses: actions/cache/restore@v4
+      continue-on-error: true
+      with: { path: ~/kkh-werkzeug/programm, key: 'whisper-${{ steps.ort.outputs.art }}-1.9.0-1' }
+    - id: bauen
+      if: inputs.sprache == 'ja'
+      shell: bash
+      run: |
+        P="$HOME/kkh-werkzeug/programm"; echo "WHISPER=$P/whisper-cli" >> "$GITHUB_ENV"
+        if timeout 20 "$P/whisper-cli" --help >/dev/null 2>&1; then echo "Spracherkennung: aus dem Zwischenspeicher"; exit 0; fi
+        echo "Spracherkennung: neu bauen"; W="$RUNNER_TEMP/w"; rm -rf "$W" "$P"; mkdir -p "$W" "$P"; cd "$W"
+        curl -sfL --retry 4 --retry-all-errors --connect-timeout 20 -m 120 -o w.tgz https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.0; tar xzf w.tgz --strip 1
+        cmake -B b -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DCMAKE_BUILD_RPATH='$ORIGIN' -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$W/b/bin" >/dev/null 2>&1
+        cmake --build b -j "$(nproc)" >/dev/null 2>&1
+        cp -a b/bin/whisper-cli b/bin/*.so* "$P/"; cd /; rm -rf "$W"; timeout 20 "$P/whisper-cli" --help >/dev/null 2>&1; echo "neu=ja" >> "$GITHUB_OUTPUT"
+    - if: steps.bauen.outputs.neu == 'ja' && steps.programm.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with: { path: ~/kkh-werkzeug/programm, key: 'whisper-${{ steps.ort.outputs.art }}-1.9.0-1' }
+    - id: modell
+      if: inputs.sprache == 'ja'
+      uses: actions/cache/restore@v4
+      continue-on-error: true
+      with: { path: ~/kkh-werkzeug/modell, key: modell-large-v3-turbo-q5_0-1 }
+    - id: laden
+      if: inputs.sprache == 'ja'
+      shell: bash
+      run: |
+        M="$HOME/kkh-werkzeug/modell/gut.bin"; echo "WHISPER_MODELL=$M" >> "$GITHUB_ENV"; ok() { echo "e050f7970618a659205450ad97eb95a18d69c9ee  $M" | sha1sum -c --status 2>/dev/null; }
+        if ok; then echo "Sprachmodell: aus dem Zwischenspeicher"; exit 0; fi
+        echo "Sprachmodell: laden"; mkdir -p "${M%/*}"; curl -sfL --retry 4 --retry-all-errors --connect-timeout 20 -m 300 -o "$M" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+        ok || { echo "::error::Das Sprachmodell ist beschädigt angekommen."; exit 1; }; echo "neu=ja" >> "$GITHUB_OUTPUT"
+    - if: steps.laden.outputs.neu == 'ja' && steps.modell.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with: { path: ~/kkh-werkzeug/modell, key: modell-large-v3-turbo-q5_0-1 }
