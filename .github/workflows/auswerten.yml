@@ -6,6 +6,10 @@ on:
   push: # der Laptop hat ein Video hochgeladen
     branches: [main]
     paths: [tabellen/anstoss.txt]
+  schedule: # Weltzeit; ob wirklich nachgesehen wird, entscheidet kapitel.js nach deutscher Zeit
+    - cron: '4,19,34,49 9-12 * * *'
+    - cron: '4,19,34,49 18-21 * * 4'
+    - cron: '11 19,20 * * *'
   workflow_dispatch:
     inputs:
       schritt:
@@ -18,7 +22,7 @@ permissions:
   contents: read
 concurrency: auswerten
 env:
-  STAND: claude/relaxed-mccarthy-ofn4z2 # Probelauf, danach main
+  STAND: main
   AUFTRAG: ${{ inputs.auftrag }}
 jobs:
   nachsehen:
