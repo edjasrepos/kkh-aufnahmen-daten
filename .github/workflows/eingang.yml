@@ -1,0 +1,31 @@
+# Zählt von Hand, wie viele Videos im Eingang bei Cloudflare liegen. Liest nur die Liste, lädt und ändert nichts.
+# Das Protokoll ist öffentlich: nur Anzahlen, nie Namen, Daten oder Größen.
+name: Eingang zählen
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: eingang
+jobs:
+  zaehlen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        env:
+          R2_KONTO: ${{ secrets.R2_KONTO }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_SCHLUESSEL_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SCHLUESSEL }}
+          AWS_DEFAULT_REGION: auto
+          AWS_PAGER: ''
+        run: |
+          aws s3api list-objects-v2 --bucket kkh-eingang --endpoint-url "https://$R2_KONTO.eu.r2.cloudflarestorage.com" --output json > "$RUNNER_TEMP/liste.json" 2>/dev/null || { echo "::error::Der Eingang lässt sich nicht lesen."; exit 1; }
+          jq -r '
+            def video: .Key | test("\\.(mkv|mp4|mov|webm)$"; "i");
+            def neu: (.LastModified | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) > now - 172800;
+            [(.Contents // [])[] | select(video)] as $v | [$v[] | select(.Key | startswith("aufnahme/"))] as $a |
+            "Videos im Ordner aufnahme: \($a | length)",
+            "  davon in den letzten 48 Stunden hochgeladen: \([$a[] | select(neu)] | length)",
+            "Videos an anderer Stelle im Eingang: \(($v | length) - ($a | length))",
+            "  davon in den letzten 48 Stunden hochgeladen: \([$v[] | select((.Key | startswith("aufnahme/") | not) and neu)] | length)"
+          ' "$RUNNER_TEMP/liste.json" 2>/dev/null || { echo "::error::Die Liste ist unlesbar."; exit 1; }
